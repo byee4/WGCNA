@@ -1,0 +1,47 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://github.com/wgcnax/nf-wgcna/blob/main/schemas/nextflow_schema.json",
+  "title": "WGCNA Nextflow Pipeline Parameters",
+  "description": "Parameter schema for the Nextflow-Python WGCNA pipeline.",
+  "type": "object",
+  "properties": {
+    "samplesheet": {
+      "type": "string",
+      "description": "Path to CSV sample sheet with columns: sample, condition, quant_path.",
+      "fa_icon": "fas fa-file-csv"
+    },
+    "tx2gene": {
+      "type": "string",
+      "description": "Path to tx2gene TSV file (tx_id, gene_id, gene_symbol).",
+      "fa_icon": "fas fa-file"
+    },
+    "outdir": {
+      "type": "string",
+      "description": "Output directory path.",
+      "default": "results/nf_py",
+      "fa_icon": "fas fa-folder"
+    },
+    "config": {
+      "type": "string",
+      "description": "Path to WGCNA pipeline config YAML.",
+      "default": "config/default.yaml"
+    },
+    "container_r": {
+      "type": "string",
+      "description": "Docker/Apptainer image for R steps.",
+      "default": "docker://wgcnax/r:0.1"
+    },
+    "container_py": {
+      "type": "string",
+      "description": "Docker/Apptainer image for Python steps.",
+      "default": "docker://wgcnax/py:0.1"
+    },
+    "preservation_reference": {
+      "type": "string",
+      "description": "Condition used as module preservation reference.",
+      "default": "tumor",
+      "enum": ["tumor", "normal"]
+    }
+  },
+  "required": ["samplesheet", "tx2gene"]
+}

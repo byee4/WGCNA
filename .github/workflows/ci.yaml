@@ -1,0 +1,146 @@
+name: CI
+
+on:
+  push:
+    branches: [main, develop]
+  pull_request:
+    branches: [main]
+
+env:
+  APPTAINER_VERSION: "1.3.0"
+
+jobs:
+  smk-r:
+    name: Snakemake-R pipeline
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install Apptainer
+        run: |
+          sudo apt-get update -y
+          sudo apt-get install -y wget
+          wget https://github.com/apptainer/apptainer/releases/download/v${APPTAINER_VERSION}/apptainer_${APPTAINER_VERSION}_amd64.deb
+          sudo dpkg -i apptainer_${APPTAINER_VERSION}_amd64.deb
+
+      - name: Cache Apptainer images
+        uses: actions/cache@v4
+        with:
+          path: ~/.apptainer/cache
+          key: apptainer-r-${{ hashFiles('containers/Dockerfile.r', 'containers/environment-r.R') }}
+          restore-keys: |
+            apptainer-r-
+
+      - name: Install Python tools
+        run: |
+          pip install snakemake snakefmt ruff pytest jsonschema pyyaml
+
+      - name: Lint
+        run: make lint
+
+      - name: Validate schema
+        run: make test-schema
+
+      - name: Generate fixtures
+        run: make fixtures
+
+      - name: Run Snakemake-R pipeline (dry-run)
+        run: |
+          snakemake -s workflows/smk_r/Snakefile \
+            --config samplesheet=tests/fixtures/synth/samplesheet.csv tx2gene=tests/fixtures/synth/tx2gene.tsv \
+            --configfile config/default.yaml \
+            --dry-run \
+            --cores 4
+
+      - name: Run unit tests
+        run: make test-unit
+
+  smk-py:
+    name: Snakemake-Python pipeline
+    runs-on: ubuntu-22.04
+    needs: []
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install Apptainer
+        run: |
+          sudo apt-get update -y
+          sudo apt-get install -y wget
+          wget https://github.com/apptainer/apptainer/releases/download/v${APPTAINER_VERSION}/apptainer_${APPTAINER_VERSION}_amd64.deb
+          sudo dpkg -i apptainer_${APPTAINER_VERSION}_amd64.deb
+
+      - name: Cache Apptainer images
+        uses: actions/cache@v4
+        with:
+          path: ~/.apptainer/cache
+          key: apptainer-py-${{ hashFiles('containers/Dockerfile.py', 'containers/environment-py.yml') }}
+          restore-keys: |
+            apptainer-py-
+
+      - name: Install Python tools
+        run: |
+          pip install snakemake snakefmt ruff pytest jsonschema pyyaml
+
+      - name: Generate fixtures
+        run: make fixtures
+
+      - name: Run Snakemake-Python pipeline (dry-run)
+        run: |
+          snakemake -s workflows/smk_py/Snakefile \
+            --config samplesheet=tests/fixtures/synth/samplesheet.csv tx2gene=tests/fixtures/synth/tx2gene.tsv \
+            --configfile config/default.yaml \
+            --dry-run \
+            --cores 4
+
+  nf-py:
+    name: Nextflow-Python pipeline
+    runs-on: ubuntu-22.04
+    needs: []
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install Nextflow
+        run: |
+          wget -qO nextflow https://github.com/nextflow-io/nextflow/releases/download/v24.04.4/nextflow
+          chmod +x nextflow
+          sudo mv nextflow /usr/local/bin/
+
+      - name: Install Python tools
+        run: |
+          pip install ruff pytest jsonschema pyyaml
+
+      - name: Generate fixtures
+        run: make fixtures
+
+      - name: Run Nextflow pipeline (dry-run)
+        run: |
+          nextflow run workflows/nf_py/main.nf \
+            -profile test \
+            --samplesheet tests/fixtures/synth/samplesheet.csv \
+            --tx2gene tests/fixtures/synth/tx2gene.tsv \
+            --outdir results/nf_py \
+            -stub-run
+
+      - name: Run unit tests
+        run: make test-unit

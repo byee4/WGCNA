@@ -1,0 +1,31 @@
+organism: hsa
+annotation:
+  ensembl_version: 110
+  org_db: org.Hs.eg.db         # R
+  goatools_obo: go-basic.obo   # Python
+  kegg_organism: hsa
+filtering:
+  variance_quantile: 0.95
+  tximport_counts_from_abundance: lengthScaledTPM
+wgcna:
+  network_type: signed
+  deep_split: 2
+  min_module_size: 30
+  merge_cut_height: 0.25
+  powers: [1,2,3,4,5,6,7,8,9,10,12,14,16,18,20]
+  r2_cutoff: 0.9
+  power_override: {tumor: null, normal: null}   # null -> auto-pick
+  python_backend: pywgcna   # options: pywgcna, custom
+edges:
+  tom_cutoff: {tumor: 0.1, normal: 0.3}
+  top_k_per_node: 5
+preservation:
+  reference: tumor
+  n_permutations: 100
+  random_seed: 12345
+  z_thresholds: {high: 10, moderate: 2}
+enrichment:
+  go_ontologies: [BP, CC, MF]
+  p_adjust_method: BH
+  q_cutoff: 0.05
+  kegg_p_cutoff: 0.05

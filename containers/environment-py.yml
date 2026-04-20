@@ -1,0 +1,29 @@
+name: wgcnax-py
+channels:
+  - conda-forge
+  - bioconda
+  - defaults
+dependencies:
+  - python=3.11.*
+  - pip
+  # Core scientific
+  - numpy>=1.26,<2.0
+  - pandas>=2.1,<3.0
+  - scipy>=1.11,<2.0
+  - scikit-learn>=1.3,<2.0
+  - statsmodels>=0.14
+  - fastcluster>=1.2.6
+  # Visualization
+  - matplotlib>=3.8
+  - seaborn>=0.13
+  - matplotlib-venn>=0.11
+  # Workflow
+  - pyyaml>=6.0
+  - click>=8.1
+  # Via pip (need hashes)
+  - pip:
+    - pydeseq2>=0.4.0
+    - PyWGCNA>=2.0.0
+    - gseapy>=1.1.0
+    - goatools>=1.3.0
+    - mygene>=3.2.2
