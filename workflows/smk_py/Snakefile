@@ -1,0 +1,321 @@
+"""Snakemake-Python WGCNA pipeline.
+
+Mirrors the Snakemake-R pipeline but invokes Python bin/ scripts.
+Cross-validated against smk_r outputs via tests/cross_validate.py.
+"""
+import os
+import json
+import hashlib
+from pathlib import Path
+
+configfile: "config/default.yaml"
+
+CONDITIONS = ["tumor", "normal"]
+PRES_REFERENCE = config.get("preservation", {}).get("reference", "tumor")
+PRES_TEST = [c for c in CONDITIONS if c != PRES_REFERENCE][0]
+ONTOLOGIES = config.get("enrichment", {}).get("go_ontologies", ["BP", "CC", "MF"])
+
+RESULTS = "results/smk_py"
+CONTAINER_PY = "docker://wgcnax/py:0.1"
+
+
+# ─── Target ──────────────────────────────────────────────────────────────────
+
+rule all:
+    input:
+        expand(f"{RESULTS}/{{condition}}/counts_gene.tsv", condition=CONDITIONS),
+        expand(f"{RESULTS}/{{condition}}/normalized_vsd.tsv", condition=CONDITIONS),
+        expand(f"{RESULTS}/{{condition}}/filtered_q95.tsv", condition=CONDITIONS),
+        expand(f"{RESULTS}/{{condition}}/sft_fit.tsv", condition=CONDITIONS),
+        expand(f"{RESULTS}/{{condition}}/chosen_power.txt", condition=CONDITIONS),
+        expand(f"{RESULTS}/{{condition}}/modules.tsv", condition=CONDITIONS),
+        expand(f"{RESULTS}/{{condition}}/module_eigengenes.tsv", condition=CONDITIONS),
+        expand(f"{RESULTS}/{{condition}}/edge_list.tsv", condition=CONDITIONS),
+        expand(f"{RESULTS}/{{condition}}/node_list.tsv", condition=CONDITIONS),
+        f"{RESULTS}/preservation_zsummary.tsv",
+        expand(f"{RESULTS}/{PRES_REFERENCE}/enrich/kegg_{{cls}}.csv",
+               cls=["high", "moderate", "low"]),
+        f"{RESULTS}/run_summary.json",
+
+
+# ─── Validate samplesheet ────────────────────────────────────────────────────
+
+rule validate_samplesheet:
+    input:
+        samplesheet="samplesheet.csv",
+    output:
+        validated="validated_samplesheet.tsv",
+    container:
+        CONTAINER_PY
+    shell:
+        """
+        python3 bin/validate_samplesheet.py \
+            --samplesheet {input.samplesheet} \
+            --input-root . \
+            --output {output.validated}
+        """
+
+
+# ─── tximport ────────────────────────────────────────────────────────────────
+
+rule tximport_gene_counts:
+    input:
+        samplesheet="validated_samplesheet.tsv",
+        tx2gene="assets/tx2gene/GRCh38_v110.tsv.gz",
+    output:
+        counts=f"{RESULTS}/{{condition}}/counts_gene.tsv",
+    params:
+        outdir=f"{RESULTS}/{{condition}}",
+    container:
+        CONTAINER_PY
+    shell:
+        """
+        python3 bin/tximport.py \
+            --samplesheet {input.samplesheet} \
+            --condition {wildcards.condition} \
+            --tx2gene {input.tx2gene} \
+            --outdir {params.outdir} \
+            --config config/default.yaml
+        """
+
+
+# ─── DESeq2 VST ──────────────────────────────────────────────────────────────
+
+rule deseq2_vst:
+    input:
+        counts=f"{RESULTS}/{{condition}}/counts_gene.tsv",
+    output:
+        vsd=f"{RESULTS}/{{condition}}/normalized_vsd.tsv",
+    params:
+        outdir=f"{RESULTS}/{{condition}}",
+    container:
+        CONTAINER_PY
+    shell:
+        """
+        python3 bin/deseq2_vst.py \
+            --counts {input.counts} \
+            --condition {wildcards.condition} \
+            --outdir {params.outdir} \
+            --config config/default.yaml
+        """
+
+
+# ─── Variance filter ─────────────────────────────────────────────────────────
+
+rule variance_filter:
+    input:
+        vsd=f"{RESULTS}/{{condition}}/normalized_vsd.tsv",
+    output:
+        filtered=f"{RESULTS}/{{condition}}/filtered_q95.tsv",
+    params:
+        outdir=f"{RESULTS}/{{condition}}",
+    container:
+        CONTAINER_PY
+    shell:
+        """
+        python3 bin/variance_filter.py \
+            --vsd {input.vsd} \
+            --outdir {params.outdir} \
+            --config config/default.yaml
+        """
+
+
+# ─── Pick soft threshold ──────────────────────────────────────────────────────
+
+rule pick_soft_threshold:
+    input:
+        filtered=f"{RESULTS}/{{condition}}/filtered_q95.tsv",
+    output:
+        sft_fit=f"{RESULTS}/{{condition}}/sft_fit.tsv",
+        chosen_power=f"{RESULTS}/{{condition}}/chosen_power.txt",
+        sft_plot=f"{RESULTS}/{{condition}}/sft_plot.png",
+    params:
+        outdir=f"{RESULTS}/{{condition}}",
+    container:
+        CONTAINER_PY
+    shell:
+        """
+        python3 bin/pick_soft_threshold.py \
+            --filtered {input.filtered} \
+            --condition {wildcards.condition} \
+            --outdir {params.outdir} \
+            --config config/default.yaml
+        """
+
+
+# ─── Blockwise modules ────────────────────────────────────────────────────────
+
+rule blockwise_modules:
+    input:
+        filtered=f"{RESULTS}/{{condition}}/filtered_q95.tsv",
+        chosen_power=f"{RESULTS}/{{condition}}/chosen_power.txt",
+    output:
+        modules=f"{RESULTS}/{{condition}}/modules.tsv",
+        tom=f"{RESULTS}/{{condition}}/TOM.npy",
+        dendro=f"{RESULTS}/{{condition}}/dendro.png",
+    params:
+        outdir=f"{RESULTS}/{{condition}}",
+    container:
+        CONTAINER_PY
+    shell:
+        """
+        python3 bin/blockwise_modules.py \
+            --filtered {input.filtered} \
+            --power $(cat {input.chosen_power}) \
+            --condition {wildcards.condition} \
+            --outdir {params.outdir} \
+            --config config/default.yaml
+        """
+
+
+# ─── Module eigengenes ────────────────────────────────────────────────────────
+
+rule module_eigengenes:
+    input:
+        filtered=f"{RESULTS}/{{condition}}/filtered_q95.tsv",
+        modules=f"{RESULTS}/{{condition}}/modules.tsv",
+    output:
+        eigengenes=f"{RESULTS}/{{condition}}/module_eigengenes.tsv",
+        heatmap=f"{RESULTS}/{{condition}}/ME_heatmap.png",
+    params:
+        outdir=f"{RESULTS}/{{condition}}",
+    container:
+        CONTAINER_PY
+    shell:
+        """
+        python3 bin/module_eigengenes.py \
+            --filtered {input.filtered} \
+            --modules {input.modules} \
+            --outdir {params.outdir} \
+            --config config/default.yaml
+        """
+
+
+# ─── Edge list ────────────────────────────────────────────────────────────────
+
+rule edge_list:
+    input:
+        tom=f"{RESULTS}/{{condition}}/TOM.npy",
+        modules=f"{RESULTS}/{{condition}}/modules.tsv",
+    output:
+        edges=f"{RESULTS}/{{condition}}/edge_list.tsv",
+        nodes=f"{RESULTS}/{{condition}}/node_list.tsv",
+    params:
+        outdir=f"{RESULTS}/{{condition}}",
+    container:
+        CONTAINER_PY
+    shell:
+        """
+        python3 bin/edge_list.py \
+            --tom {input.tom} \
+            --modules {input.modules} \
+            --condition {wildcards.condition} \
+            --outdir {params.outdir} \
+            --config config/default.yaml
+        """
+
+
+# ─── Module preservation ──────────────────────────────────────────────────────
+
+rule module_preservation:
+    input:
+        ref_filtered=f"{RESULTS}/{PRES_REFERENCE}/filtered_q95.tsv",
+        test_filtered=f"{RESULTS}/{PRES_TEST}/filtered_q95.tsv",
+        ref_modules=f"{RESULTS}/{PRES_REFERENCE}/modules.tsv",
+        ref_power=f"{RESULTS}/{PRES_REFERENCE}/chosen_power.txt",
+    output:
+        zsummary=f"{RESULTS}/preservation_zsummary.tsv",
+        bar_plot=f"{RESULTS}/preservation_bar.png",
+        point_plot=f"{RESULTS}/preservation_point.png",
+    params:
+        outdir=RESULTS,
+    container:
+        CONTAINER_PY
+    shell:
+        """
+        python3 bin/module_preservation.py \
+            --ref-filtered {input.ref_filtered} \
+            --test-filtered {input.test_filtered} \
+            --ref-modules {input.ref_modules} \
+            --ref-power $(cat {input.ref_power}) \
+            --outdir {params.outdir} \
+            --config config/default.yaml
+        """
+
+
+# ─── GO enrichment ────────────────────────────────────────────────────────────
+
+rule go_enrichment:
+    input:
+        modules=f"{RESULTS}/{PRES_REFERENCE}/modules.tsv",
+        universe=f"{RESULTS}/{PRES_REFERENCE}/filtered_q95.tsv",
+    output:
+        sentinel=f"{RESULTS}/{PRES_REFERENCE}/enrich/.go_done",
+    params:
+        outdir=f"{RESULTS}/{PRES_REFERENCE}/enrich",
+    container:
+        CONTAINER_PY
+    shell:
+        """
+        python3 bin/go_enrichment.py \
+            --modules {input.modules} \
+            --universe {input.universe} \
+            --outdir {params.outdir} \
+            --config config/default.yaml && \
+        touch {output.sentinel}
+        """
+
+
+# ─── KEGG enrichment ──────────────────────────────────────────────────────────
+
+rule kegg_enrichment:
+    input:
+        modules=f"{RESULTS}/{PRES_REFERENCE}/modules.tsv",
+        preservation=f"{RESULTS}/preservation_zsummary.tsv",
+    output:
+        high=f"{RESULTS}/{PRES_REFERENCE}/enrich/kegg_high.csv",
+        moderate=f"{RESULTS}/{PRES_REFERENCE}/enrich/kegg_moderate.csv",
+        low=f"{RESULTS}/{PRES_REFERENCE}/enrich/kegg_low.csv",
+    params:
+        outdir=f"{RESULTS}/{PRES_REFERENCE}/enrich",
+    container:
+        CONTAINER_PY
+    shell:
+        """
+        python3 bin/kegg_enrichment.py \
+            --modules {input.modules} \
+            --preservation {input.preservation} \
+            --outdir {params.outdir} \
+            --config config/default.yaml
+        """
+
+
+# ─── Run summary ──────────────────────────────────────────────────────────────
+
+rule report:
+    input:
+        expand(f"{RESULTS}/{{condition}}/filtered_q95.tsv", condition=CONDITIONS),
+        expand(f"{RESULTS}/{{condition}}/modules.tsv", condition=CONDITIONS),
+        f"{RESULTS}/preservation_zsummary.tsv",
+        expand(f"{RESULTS}/{PRES_REFERENCE}/enrich/kegg_{{cls}}.csv",
+               cls=["high", "moderate", "low"]),
+    output:
+        summary=f"{RESULTS}/run_summary.json",
+    run:
+        import hashlib, json, time
+        from pathlib import Path
+
+        artifacts = {}
+        for inp in input:
+            p = Path(str(inp))
+            if p.exists():
+                sha256 = hashlib.sha256(p.read_bytes()).hexdigest()
+                artifacts[str(p)] = sha256
+
+        summary = {
+            "timestamp": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+            "config": config,
+            "artifacts": artifacts,
+        }
+        with open(output.summary, "w") as f:
+            json.dump(summary, f, indent=2)

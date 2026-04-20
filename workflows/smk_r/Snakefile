@@ -1,0 +1,289 @@
+"""Snakemake-R WGCNA pipeline.
+
+Rules correspond to paper steps (Nguyen & Zeng 2025, Bio-protocol 15(18):e5447):
+  1. tximport_gene_counts    - salmon -> gene-level counts
+  2. deseq2_vst              - DESeq2 size factors + VST
+  3. variance_filter         - top 5% variance genes
+  4. pick_soft_threshold     - pickSoftThreshold
+  5. blockwise_modules       - blockwiseModules
+  6. module_eigengenes       - moduleEigengenes
+  7. edge_list               - TOM -> Cytoscape edge/node lists
+  8. module_preservation     - modulePreservation Zsummary
+  9. go_enrichment           - GO BP/CC/MF per module
+  10. kegg_enrichment        - KEGG per preservation class
+  11. enrichment_plots       - dotplots, Venn diagrams
+  12. report                 - aggregate manifest + hash table
+"""
+import os
+import json
+import hashlib
+from pathlib import Path
+
+configfile: "config/default.yaml"
+
+CONDITIONS = ["tumor", "normal"]
+PRES_REFERENCE = config.get("preservation", {}).get("reference", "tumor")
+PRES_TEST = [c for c in CONDITIONS if c != PRES_REFERENCE][0]
+ONTOLOGIES = config.get("enrichment", {}).get("go_ontologies", ["BP", "CC", "MF"])
+
+RESULTS = "results/smk_r"
+CONTAINER_R = "docker://wgcnax/r:0.1"
+
+# ─── Utility ─────────────────────────────────────────────────────────────────
+
+def condition_results(wildcards):
+    return expand(
+        f"{RESULTS}/{{condition}}/{{artifact}}",
+        condition=CONDITIONS,
+        artifact=["filtered_q95.tsv", "modules.tsv", "module_eigengenes.tsv",
+                  "edge_list.tsv", "node_list.tsv"]
+    )
+
+
+# ─── Target ──────────────────────────────────────────────────────────────────
+
+rule all:
+    input:
+        expand(f"{RESULTS}/{{condition}}/counts_gene.tsv", condition=CONDITIONS),
+        expand(f"{RESULTS}/{{condition}}/normalized_vsd.tsv", condition=CONDITIONS),
+        expand(f"{RESULTS}/{{condition}}/filtered_q95.tsv", condition=CONDITIONS),
+        expand(f"{RESULTS}/{{condition}}/sft_fit.tsv", condition=CONDITIONS),
+        expand(f"{RESULTS}/{{condition}}/chosen_power.txt", condition=CONDITIONS),
+        expand(f"{RESULTS}/{{condition}}/modules.tsv", condition=CONDITIONS),
+        expand(f"{RESULTS}/{{condition}}/module_eigengenes.tsv", condition=CONDITIONS),
+        expand(f"{RESULTS}/{{condition}}/edge_list.tsv", condition=CONDITIONS),
+        expand(f"{RESULTS}/{{condition}}/node_list.tsv", condition=CONDITIONS),
+        f"{RESULTS}/preservation_zsummary.tsv",
+        expand(f"{RESULTS}/{PRES_REFERENCE}/enrich/kegg_{{cls}}.csv",
+               cls=["high", "moderate", "low"]),
+        f"{RESULTS}/run_summary.json",
+
+
+# ─── Validate samplesheet ────────────────────────────────────────────────────
+
+rule validate_samplesheet:
+    input:
+        samplesheet="samplesheet.csv",
+    output:
+        validated="validated_samplesheet.tsv",
+    container:
+        CONTAINER_R
+    shell:
+        """
+        python3 bin/validate_samplesheet.py \
+            --samplesheet {input.samplesheet} \
+            --input-root . \
+            --output {output.validated}
+        """
+
+
+# ─── tximport ────────────────────────────────────────────────────────────────
+
+rule tximport_gene_counts:
+    input:
+        samplesheet="validated_samplesheet.tsv",
+        tx2gene="assets/tx2gene/GRCh38_v110.tsv.gz",
+    output:
+        counts=f"{RESULTS}/{{condition}}/counts_gene.tsv",
+    params:
+        outdir=f"{RESULTS}/{{condition}}",
+        ensembl_version=config.get("annotation", {}).get("ensembl_version", 110),
+    container:
+        CONTAINER_R
+    script:
+        "scripts/tximport.R"
+
+
+# ─── DESeq2 VST ──────────────────────────────────────────────────────────────
+
+rule deseq2_vst:
+    input:
+        counts=f"{RESULTS}/{{condition}}/counts_gene.tsv",
+    output:
+        vsd=f"{RESULTS}/{{condition}}/normalized_vsd.tsv",
+    params:
+        outdir=f"{RESULTS}/{{condition}}",
+    container:
+        CONTAINER_R
+    script:
+        "scripts/deseq2_vst.R"
+
+
+# ─── Variance filter ─────────────────────────────────────────────────────────
+
+rule variance_filter:
+    input:
+        vsd=f"{RESULTS}/{{condition}}/normalized_vsd.tsv",
+    output:
+        filtered=f"{RESULTS}/{{condition}}/filtered_q95.tsv",
+    params:
+        outdir=f"{RESULTS}/{{condition}}",
+    container:
+        CONTAINER_R
+    script:
+        "scripts/variance_filter.R"
+
+
+# ─── Pick soft threshold ──────────────────────────────────────────────────────
+
+rule pick_soft_threshold:
+    input:
+        filtered=f"{RESULTS}/{{condition}}/filtered_q95.tsv",
+    output:
+        sft_fit=f"{RESULTS}/{{condition}}/sft_fit.tsv",
+        chosen_power=f"{RESULTS}/{{condition}}/chosen_power.txt",
+        sft_plot=f"{RESULTS}/{{condition}}/sft_plot.png",
+    params:
+        outdir=f"{RESULTS}/{{condition}}",
+    container:
+        CONTAINER_R
+    script:
+        "scripts/pick_soft_threshold.R"
+
+
+# ─── Blockwise modules ────────────────────────────────────────────────────────
+
+rule blockwise_modules:
+    input:
+        filtered=f"{RESULTS}/{{condition}}/filtered_q95.tsv",
+        chosen_power=f"{RESULTS}/{{condition}}/chosen_power.txt",
+    output:
+        modules=f"{RESULTS}/{{condition}}/modules.tsv",
+        dendro=f"{RESULTS}/{{condition}}/dendro.png",
+        tom=f"{RESULTS}/{{condition}}/TOM-block.1.RData",
+    params:
+        outdir=f"{RESULTS}/{{condition}}",
+        power=lambda wildcards, input: open(input.chosen_power).read().strip(),
+    container:
+        CONTAINER_R
+    script:
+        "scripts/blockwise_modules.R"
+
+
+# ─── Module eigengenes ────────────────────────────────────────────────────────
+
+rule module_eigengenes:
+    input:
+        filtered=f"{RESULTS}/{{condition}}/filtered_q95.tsv",
+        modules=f"{RESULTS}/{{condition}}/modules.tsv",
+    output:
+        eigengenes=f"{RESULTS}/{{condition}}/module_eigengenes.tsv",
+        heatmap=f"{RESULTS}/{{condition}}/ME_heatmap.png",
+    params:
+        outdir=f"{RESULTS}/{{condition}}",
+    container:
+        CONTAINER_R
+    script:
+        "scripts/module_eigengenes.R"
+
+
+# ─── Edge list ────────────────────────────────────────────────────────────────
+
+rule edge_list:
+    input:
+        filtered=f"{RESULTS}/{{condition}}/filtered_q95.tsv",
+        modules=f"{RESULTS}/{{condition}}/modules.tsv",
+        tom=f"{RESULTS}/{{condition}}/TOM-block.1.RData",
+    output:
+        edges=f"{RESULTS}/{{condition}}/edge_list.tsv",
+        nodes=f"{RESULTS}/{{condition}}/node_list.tsv",
+    params:
+        outdir=f"{RESULTS}/{{condition}}",
+    container:
+        CONTAINER_R
+    script:
+        "scripts/edge_list.R"
+
+
+# ─── Module preservation ──────────────────────────────────────────────────────
+
+rule module_preservation:
+    input:
+        ref_filtered=f"{RESULTS}/{PRES_REFERENCE}/filtered_q95.tsv",
+        test_filtered=f"{RESULTS}/{PRES_TEST}/filtered_q95.tsv",
+        ref_modules=f"{RESULTS}/{PRES_REFERENCE}/modules.tsv",
+        ref_power=f"{RESULTS}/{PRES_REFERENCE}/chosen_power.txt",
+    output:
+        zsummary=f"{RESULTS}/preservation_zsummary.tsv",
+        bar_plot=f"{RESULTS}/preservation_bar.png",
+        point_plot=f"{RESULTS}/preservation_point.png",
+    params:
+        outdir=RESULTS,
+    container:
+        CONTAINER_R
+    script:
+        "scripts/module_preservation.R"
+
+
+# ─── GO enrichment ────────────────────────────────────────────────────────────
+
+rule go_enrichment:
+    input:
+        modules=f"{RESULTS}/{PRES_REFERENCE}/modules.tsv",
+        universe=f"{RESULTS}/{PRES_REFERENCE}/filtered_q95.tsv",
+    output:
+        expand(
+            f"{RESULTS}/{PRES_REFERENCE}/enrich/skipped_dotplot_or_results.sentinel",
+        )
+    params:
+        outdir=f"{RESULTS}/{PRES_REFERENCE}/enrich",
+    container:
+        CONTAINER_R
+    shell:
+        """
+        Rscript workflows/smk_r/scripts/go_enrichment.R \
+            --modules {input.modules} \
+            --universe {input.universe} \
+            --outdir {params.outdir} \
+            --config config/default.yaml && \
+        touch {output}
+        """
+
+
+# ─── KEGG enrichment ──────────────────────────────────────────────────────────
+
+rule kegg_enrichment:
+    input:
+        modules=f"{RESULTS}/{PRES_REFERENCE}/modules.tsv",
+        preservation=f"{RESULTS}/preservation_zsummary.tsv",
+    output:
+        high=f"{RESULTS}/{PRES_REFERENCE}/enrich/kegg_high.csv",
+        moderate=f"{RESULTS}/{PRES_REFERENCE}/enrich/kegg_moderate.csv",
+        low=f"{RESULTS}/{PRES_REFERENCE}/enrich/kegg_low.csv",
+    params:
+        outdir=f"{RESULTS}/{PRES_REFERENCE}/enrich",
+    container:
+        CONTAINER_R
+    script:
+        "scripts/kegg_enrichment.R"
+
+
+# ─── Run summary (manifest) ───────────────────────────────────────────────────
+
+rule report:
+    input:
+        expand(f"{RESULTS}/{{condition}}/filtered_q95.tsv", condition=CONDITIONS),
+        expand(f"{RESULTS}/{{condition}}/modules.tsv", condition=CONDITIONS),
+        f"{RESULTS}/preservation_zsummary.tsv",
+        expand(f"{RESULTS}/{PRES_REFERENCE}/enrich/kegg_{{cls}}.csv",
+               cls=["high", "moderate", "low"]),
+    output:
+        summary=f"{RESULTS}/run_summary.json",
+    run:
+        import hashlib, json, time
+        from pathlib import Path
+
+        artifacts = {}
+        for inp in input:
+            p = Path(str(inp))
+            if p.exists():
+                sha256 = hashlib.sha256(p.read_bytes()).hexdigest()
+                artifacts[str(p)] = sha256
+
+        summary = {
+            "timestamp": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+            "config": config,
+            "artifacts": artifacts,
+        }
+        with open(output.summary, "w") as f:
+            json.dump(summary, f, indent=2)
