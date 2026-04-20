@@ -1,0 +1,16 @@
+sample,condition,quant_path
+TCGA-CV-7090-01A,tumor,/data/salmon/TCGA-CV-7090-01A/quant.sf
+TCGA-CV-7091-01A,tumor,/data/salmon/TCGA-CV-7091-01A/quant.sf
+TCGA-CV-7097-01A,tumor,/data/salmon/TCGA-CV-7097-01A/quant.sf
+TCGA-CV-7103-01A,tumor,/data/salmon/TCGA-CV-7103-01A/quant.sf
+TCGA-CV-7178-01A,tumor,/data/salmon/TCGA-CV-7178-01A/quant.sf
+TCGA-CV-7243-01A,tumor,/data/salmon/TCGA-CV-7243-01A/quant.sf
+TCGA-CV-7245-01A,tumor,/data/salmon/TCGA-CV-7245-01A/quant.sf
+TCGA-CV-7250-01A,tumor,/data/salmon/TCGA-CV-7250-01A/quant.sf
+TCGA-CV-7252-01A,tumor,/data/salmon/TCGA-CV-7252-01A/quant.sf
+TCGA-CV-7255-01A,tumor,/data/salmon/TCGA-CV-7255-01A/quant.sf
+TCGA-CV-7406-11A,normal,/data/salmon/TCGA-CV-7406-11A/quant.sf
+TCGA-CV-7407-11A,normal,/data/salmon/TCGA-CV-7407-11A/quant.sf
+TCGA-CV-7410-11A,normal,/data/salmon/TCGA-CV-7410-11A/quant.sf
+TCGA-CV-7415-11A,normal,/data/salmon/TCGA-CV-7415-11A/quant.sf
+TCGA-CV-7416-11A,normal,/data/salmon/TCGA-CV-7416-11A/quant.sf

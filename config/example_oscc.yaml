@@ -1,0 +1,47 @@
+# Example configuration — OSCC TCGA dataset (Nguyen & Zeng 2025)
+# Based on: OSCC_TCGA_gene_expression_337.csv (tumor) and _32.csv (normal)
+# Copy this file and adjust paths / parameters for your own dataset.
+
+organism: hsa   # KEGG organism code; use mmu for mouse, rno for rat, etc.
+
+annotation:
+  ensembl_version: 110              # Ensembl release; must match your tx2gene file
+  org_db: org.Hs.eg.db             # Bioconductor OrgDb (R enrichment)
+  goatools_obo: go-basic.obo       # GO OBO file (Python enrichment); downloaded automatically
+  kegg_organism: hsa               # KEGG organism code
+
+filtering:
+  variance_quantile: 0.95          # Keep top 5% most variable genes (paper default)
+  tximport_counts_from_abundance: lengthScaledTPM
+
+wgcna:
+  network_type: signed             # Preserves sign of correlation; use 'unsigned' for abs(r)
+  deep_split: 2                    # Module splitting sensitivity (0=few large, 4=many small)
+  min_module_size: 30              # Minimum genes per module (paper default)
+  merge_cut_height: 0.25           # Merge modules whose eigengenes correlate > 1 - 0.25 = 0.75
+  powers: [1,2,3,4,5,6,7,8,9,10,12,14,16,18,20]
+  r2_cutoff: 0.9                   # Scale-free topology R² threshold for power selection
+  power_override:
+    tumor: null                    # null = auto-pick; set e.g. 6 to force a specific power
+    normal: null
+  python_backend: pywgcna          # 'pywgcna' or 'custom'
+
+edges:
+  tom_cutoff:
+    tumor: 0.1                     # TOM weight threshold for tumor edge export
+    normal: 0.3                    # Higher cutoff for normal (sparser network)
+  top_k_per_node: 5                # Max edges per gene in Cytoscape output
+
+preservation:
+  reference: tumor                 # Modules defined in this condition, tested in the other
+  n_permutations: 100              # 100 = paper default; increase to 200 for publication
+  random_seed: 12345
+  z_thresholds:
+    high: 10                       # Zsummary >= 10 → highly preserved
+    moderate: 2                    # Zsummary 2-10 → moderately; < 2 → not preserved
+
+enrichment:
+  go_ontologies: [BP, CC, MF]      # Biological Process, Cellular Component, Molecular Function
+  p_adjust_method: BH              # Benjamini-Hochberg FDR
+  q_cutoff: 0.05
+  kegg_p_cutoff: 0.05
